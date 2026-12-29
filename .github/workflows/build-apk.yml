@@ -179,15 +179,25 @@ jobs:
       - name: Fixed signing key (so new APKs update over old ones)
         working-directory: project
         run: |
+          test -f debug.keystore || { echo "debug.keystore is missing in the zip"; exit 1; }
           mkdir -p ~/.android
           cp debug.keystore ~/.android/debug.keystore
+          echo "Signing key in use (must always be the same):"
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | grep -E "Alias name|SHA256"
       - name: APK build
         working-directory: project/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+      - name: Show APK version and signature
+        working-directory: project
+        run: |
+          APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          AS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner
+          echo "APK: $APK"
+          $AS verify --print-certs "$APK" | grep -E "SHA-256|Signer" || true
+          $(dirname $AS)/aapt dump badging "$APK" | grep -E "package:|application-label:" | head -3 || true
       - uses: actions/upload-artifact@v4
         with:
           name: FABLEX-MODS-RC24-APK
           path: project/android/app/build/outputs/apk/debug/*.apk
-
