@@ -37,7 +37,7 @@ jobs:
         run: |
           npx cap add android
           M=android/app/src/main/AndroidManifest.xml
-          sed -i 's|<application|<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><application android:largeHeap="true" android:requestLegacyExternalStorage="true"|' $M
+          sed -i 's|<application|<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/><uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><application android:largeHeap="true" android:requestLegacyExternalStorage="true"|' $M
           npx cap sync android
       - name: Transparent system bars (theme)
         working-directory: project
@@ -52,6 +52,13 @@ jobs:
                        '<item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>'
                        '<item name="android:windowBackground">#FF070A14</item>')
               n = re.sub(r'(<style name="AppTheme\.NoActionBar"[^>]*>)', r'\1' + items, s, count=1)
+              m = re.search(r'(<style name="AppTheme\.NoActionBarLaunch"[^>]*>)(.*?)(</style>)', n, re.S)
+              if m:
+                  body = m.group(2).replace('@drawable/splash', '@android:color/black')
+                  extra = '<item name="android:windowBackground">@android:color/black</item>'
+                  if 'SplashScreen' in m.group(1):
+                      extra += '<item name="windowSplashScreenBackground">#FF000000</item><item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>'
+                  n = n[:m.start()] + m.group(1) + body + extra + m.group(3) + n[m.end():]
               open(f, 'w').write(n)
               print('styles patched' if n != s else 'styles: pattern not found, skipped')
           PY
@@ -100,6 +107,18 @@ jobs:
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 w.setAttributes(lp);
               }
+              // ask Android for the highest refresh rate the screen supports (120 Hz on 120 Hz phones)
+              if (Build.VERSION.SDK_INT >= 23) {
+                try {
+                  android.view.Display disp = getWindowManager().getDefaultDisplay();
+                  android.view.Display.Mode cur = disp.getMode();
+                  float bestHz = cur.getRefreshRate(); int bestId = cur.getModeId();
+                  for (android.view.Display.Mode m : disp.getSupportedModes()) {
+                    if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight() && m.getRefreshRate() > bestHz) { bestHz = m.getRefreshRate(); bestId = m.getModeId(); }
+                  }
+                  WindowManager.LayoutParams hzp = w.getAttributes(); hzp.preferredDisplayModeId = bestId; hzp.preferredRefreshRate = bestHz; w.setAttributes(hzp);
+                } catch (Exception ignored) { }
+              }
               WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
               c.setAppearanceLightStatusBars(false);
               c.setAppearanceLightNavigationBars(false);
@@ -108,6 +127,9 @@ jobs:
               wv.addJavascriptInterface(new Object() {
                 @JavascriptInterface public int top() { return insTop; }
                 @JavascriptInterface public int bottom() { return insBottom; }
+                @JavascriptInterface public boolean hasAllFiles() { return Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager(); }
+                @JavascriptInterface public void askAllFiles() { runOnUiThread(new Runnable() { public void run() { try { android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:" + getPackageName())); startActivity(i); } catch (Exception e) { try { startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)); } catch (Exception e2) { } } } }); }
+                @JavascriptInterface public void light(final boolean l) { runOnUiThread(new Runnable() { public void run() { c.setAppearanceLightStatusBars(l); c.setAppearanceLightNavigationBars(l); } }); }
               }, "FXInsets");
               View root = findViewById(android.R.id.content);
               ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
@@ -120,6 +142,30 @@ jobs:
             }
           }
           JAVA
+      - name: App version and portrait lock
+        working-directory: project
+        run: |
+          V=$(cat version.txt 2>/dev/null | tr -d '[:space:]')
+          if [ -z "$V" ]; then V=$(grep -o 'version [0-9][0-9]*\.[0-9][0-9]*' www/index.html | head -1 | cut -d' ' -f2); fi
+          [ -z "$V" ] && V=1.0
+          IFS=. read MA MI PA <<< "$V"
+          CODE=$(( ${MA:-1}*10000 + ${MI:-0}*100 + ${PA:-0} ))
+          G=android/app/build.gradle
+          sed -i -E "s/versionCode[ =]+[0-9]+/versionCode $CODE/; s/versionName[ =]+[\"'][^\"']*[\"']/versionName \"$V\"/" $G
+          # safety net: whatever the template looks like, this block sets the final values
+          cat >> $G <<GRADLE_END
+
+          android {
+              defaultConfig {
+                  versionCode $CODE
+                  versionName "$V"
+              }
+          }
+          GRADLE_END
+          echo "App version set to $V (code $CODE)"
+          grep -n "versionCode\|versionName" $G
+          sed -i 's|<activity|<activity android:screenOrientation="portrait"|' android/app/src/main/AndroidManifest.xml
+
       - name: App icon
         working-directory: project
         run: |
@@ -144,3 +190,4 @@ jobs:
         with:
           name: FABLEX-MODS-RC24-APK
           path: project/android/app/build/outputs/apk/debug/*.apk
+
