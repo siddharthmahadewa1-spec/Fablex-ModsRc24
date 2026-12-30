@@ -67,7 +67,7 @@ jobs:
         run: |
           F=$(find android -name MainActivity.java | head -1)
           cat > "$F" <<'JAVA'
-          package com.siddharth.fablexmods;
+          package com.siddharth.rceditor;
 
           import android.graphics.Color;
           import android.os.Build;
@@ -142,6 +142,8 @@ jobs:
             }
           }
           JAVA
+          APPID=$(node -p "require('./capacitor.config.json').appId")
+          sed -i "s/^package .*;/package $APPID;/" "$F"
       - name: App version and portrait lock
         working-directory: project
         run: |
@@ -201,3 +203,4 @@ jobs:
         with:
           name: FABLEX-MODS-RC24-APK
           path: project/android/app/build/outputs/apk/debug/*.apk
+
