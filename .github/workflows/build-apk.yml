@@ -67,7 +67,7 @@ jobs:
         run: |
           F=$(find android -name MainActivity.java | head -1)
           cat > "$F" <<'JAVA'
-          package com.siddharth.rceditor;
+          package com.siddharth.fablexmods;
 
           import android.graphics.Color;
           import android.os.Build;
@@ -203,4 +203,3 @@ jobs:
         with:
           name: FABLEX-MODS-RC24-APK
           path: project/android/app/build/outputs/apk/debug/*.apk
-
